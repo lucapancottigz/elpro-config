@@ -2,6 +2,16 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Numérotation [SemVer](https://semver.org/lang/fr/).
 
+## [1.9.0] — 2026-12-02
+
+### Ajouté
+- Tension batterie lue sur une entrée analogique (option par radio « Tension batterie ») : borne BAT de la radio (30007, comme avant), AI1 0-20 V (30009) ou AI2 0-20 V (30010). Pour une radio alimentée par un convertisseur, la batterie câblée sur AI1 ou AI2 est lue directement. La valeur brute est recopiée dans 305xx de la base : la campbell la convertit par (brut − 8192) / 2048 V. AI3/AI4 sont refusées (0-5 V). Les fichiers sans l'option ne changent pas. Moteur v2.6.
+
+## [1.8.0] — 2026-11-17
+
+### Ajouté
+- Redémarrage automatique des radios (option du site, désactivée par défaut) : chaque remote vérifie toutes les 10 minutes sa liaison avec la base et redémarre seule après 4 h sans liaison (Fail Safe Reboot) ; la base aussi si toutes les remotes sont muettes (IO Plus activé). Au redémarrage, la remote fait renvoyer ses commandes par la base. Le réglage Fail Safe Reboot est dans le XML de chaque radio ; avec le .cdb, il se règle à la main. Moteur v2.5.
+
 ## [1.7.0] — 2026-11-09
 
 ### Ajouté

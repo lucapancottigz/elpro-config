@@ -44,6 +44,7 @@ La page 1 produit et relit **exactement** cette structure (`dict` Python, enregi
 | `description` | texte | non | `""` | libre |
 | `localisation` | texte | non | `""` | libre |
 | `ioplus_actif` | booléen | non | `false` | IO Plus livré activé dans les `.sconf` et les XML des radios. `false` et absent sont équivalents : les projets existants ne changent pas (pas de nouvelle version). Passer de `false` à `true` (ou l'inverse) est une modification **mineure** |
+| `redemarrage_auto` | booléen | non | `false` | Redémarrage automatique des radios (Fail Safe Reboot). `false` et absent sont équivalents. Changer l'option est une modification **mineure**. |
 
 ### XML des radios (moteur v2.1)
 
@@ -65,6 +66,7 @@ L'ordre de la liste **compte** : la première radio est obligatoirement la base,
 | `inversion_entrees` | booléen | non | `false` | inverse toutes les détections (DI) de la radio |
 | `inversion_sorties` | booléen | non | `false` | inverse toutes les sorties (DO) de la radio |
 | `mainv` | objet | oui | `{"actif": true, "di": 8}` | présence secteur : `{"actif": false}` ou `{"actif": true, "di": 1..8}` |
+| `batterie_ai` | entier | non | absente | `1` = AI1 0-20 V (30009), `2` = AI2 0-20 V (30010). **Absente** = borne BAT (30007). L'interface supprime la clé quand « Borne BAT de la radio » est choisi ; le moteur accepte aussi `null`. AI3/AI4 refusées (0-5 V). Changer l'option = modification mineure |
 | `peripheriques` | liste | oui | `[]` | voir ci-dessous |
 
 `ip_octet` par défaut pour une nouvelle radio : `100` pour la base, sinon le plus petit nombre ≥ 101 non utilisé.

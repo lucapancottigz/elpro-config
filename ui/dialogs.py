@@ -104,11 +104,14 @@ def texte_cablage(p):
 
 def occupations(radio, sauf=None):
     """Entrées/sorties déjà prises dans la radio : ({di: nom}, {do: nom}, {ai: nom}, {ao: nom}).
-    `sauf` = index du périphérique à ignorer (celui qu'on modifie), ou 'MAINV'."""
+    `sauf` = index du périphérique à ignorer (celui qu'on modifie), 'MAINV' ou 'BATTERIE'."""
     di, do, ai, ao = {}, {}, {}, {}
     mv = radio.get('mainv') or {}
     if mv.get('actif') and sauf != 'MAINV':
         di[mv.get('di', 8)] = 'MAINV'
+    ba = radio.get('batterie_ai')
+    if ba and sauf != 'BATTERIE':
+        ai[ba] = 'batterie'
     for i, p in enumerate(radio.get('peripheriques', [])):
         if i == sauf:
             continue

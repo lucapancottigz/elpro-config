@@ -59,6 +59,7 @@ Colonnes : `#`, `Nom`, `Rôle`, `IP` (`192.168.1.x`), `Amont`, `Nb périphériqu
 | Titre de page web | champ texte | `titre_page` |
 | Description | champ texte | `description` |
 | Présence secteur (MAINV) | case + liste DI1–DI8 (défaut DI8) | `mainv` |
+| Tension batterie | liste : « Borne BAT de la radio (30007) » (défaut, clé supprimée), « AI1 0-20 V (30009) » (`1`), « AI2 0-20 V (30010) » (`2`). Une AI prise par un radar ou une entrée analogique est grisée avec le nom de l'occupant, ex. « AI1 0-20 V (30009) (RADAR1) ». Infobulle : « À utiliser quand la radio est alimentée par un convertisseur : la batterie est câblée sur l'entrée (AI+ → BAT+, AI- → BAT-) et lue en 0-20 V. La campbell convertit alors la valeur par (brut − 8192) / 2048. » Dans la fenêtre d'un périphérique, l'AI choisie est grisée avec « (batterie) » | `batterie_ai` |
 | Inverser toutes les entrées | case | `inversion_entrees` |
 | Inverser toutes les sorties | case | `inversion_sorties` |
 
