@@ -839,5 +839,147 @@ class TestRedemarrageAuto(unittest.TestCase):
         self.assertIsNone(M.classer_modification(q, p))          # false = absent : aucune modification
 
 
+class TestBatterieAI(unittest.TestCase):
+    """Batterie lue sur AI1/AI2 0-20 V au lieu de 30007 (moteur v2.6), option par radio « batterie_ai »."""
+    plat = staticmethod(TestXmlRadio.plat)
+
+    def plan(self, radios=(0, 1), nom='demo_site_B'):
+        p = charger(nom)
+        for i in radios:
+            p['radios'][i]['batterie_ai'] = 1
+        return p, M.calculer_plan(p)
+
+    def test_sans_option_inchange(self):
+        p0 = charger('demo_site_B')
+        p, plan = self.plan(())
+        self.assertEqual(resume(plan), resume(M.calculer_plan(p0)))
+        p['radios'][1]['batterie_ai'] = None                   # null = absent
+        self.assertEqual(resume(M.calculer_plan(p)), resume(M.calculer_plan(p0)))
+        self.assertIsNone(M.classer_modification(p0, p))
+
+    def test_remote(self):
+        _p, plan = self.plan()
+        B, S, S2 = plan['stations'][0], plan['stations'][1], plan['stations'][2]
+        rd = {m['nom']: m for m in B['reads']}
+        self.assertEqual((rd[f"{S['nom']}_ReadBATTV"]['distant'], rd[f"{S['nom']}_ReadBATTV"]['local']), (30009, 30502))
+        self.assertEqual(rd[f"{S2['nom']}_ReadBATTV"]['distant'], 30007)        # radio sans l'option : inchangée
+        self.assertEqual(S['noms_io']['Ain5'], 'BATTV')
+        self.assertNotIn('Ain5', S2['noms_io'])
+        self.assertIn((30009, 'BATTV'), S['noms_registres'])
+        self.assertNotIn((30009, 'AI1 (0-20V)'), S['noms_registres'])
+        bat = next(t for t in S['tags'] if t['nom'] == 'Batterie')
+        self.assertEqual((bat['registre'], bat['rp1'], bat['rp2'], bat['dp1'], bat['dp2']), (30009, 8192, 49152, 0, 20))
+        bat2 = next(t for t in S2['tags'] if t['nom'] == 'Batterie')
+        self.assertEqual((bat2['registre'], bat2['dp2']), (30007, 40))
+        reg = {r['adresse']: r for r in plan['registres']}
+        self.assertEqual(reg[30502]['description'], 'AI1 0-20 V : 8192 = 0 V, 49152 = 20 V')
+        self.assertEqual(reg[30503]['description'], '8192 = 0 V, 49152 = 40 V')
+        self.assertEqual(reg[30502]['type'], reg[30503]['type'])
+        vb = {t['registre']: t for t in B['tags'] if t['nom'].startswith('VBATT')}
+        self.assertEqual((vb[30502]['dp2'], vb[30503]['dp2'], vb[30501]['dp2']), (20, 40, 20))
+        # 12,4 V lus sur AI1 : (brut - 8192) / 2048 côté campbell et tableau de bord
+        brut = 8192 + round(12.4 * 2048)
+        t = vb[30502]
+        self.assertAlmostEqual(t['dp1'] + (brut - t['rp1']) * (t['dp2'] - t['dp1']) / (t['rp2'] - t['rp1']), 12.4, places=3)
+
+    def test_base(self):
+        _p, plan = self.plan((0,))
+        B = plan['stations'][0]
+        dftl = next(m for m in B['scatters'] if m['nom'].endswith('-DFTL'))
+        self.assertIn((30009, 30501), dftl['paires'])
+        self.assertNotIn(30007, [a for a, _b in dftl['paires']])
+        self.assertEqual(B['sensibilite'], [(30009, 1, 205)])
+        self.assertIn((30009, 'BATTV'), B['noms_registres'])
+        self.assertNotIn((30007, 'BATTV'), B['noms_registres'])
+        self.assertEqual(B['noms_io']['Ain5'], 'BATTV')
+        _p0, plan0 = self.plan(())
+        self.assertEqual(plan0['stations'][0]['sensibilite'], [(30007, 1, 3276)])
+        # grille de polling et numéros de registres inchangés
+        self.assertEqual((plan['T'], plan['creneaux'], [r['adresse'] for r in plan['registres']]),
+                         (plan0['T'], plan0['creneaux'], [r['adresse'] for r in plan0['registres']]))
+
+    def test_redemarrage_auto_lit_toujours_30007(self):
+        p, _plan = self.plan((0,))
+        p['systeme']['redemarrage_auto'] = True
+        plan = M.calculer_plan(p)
+        for S in plan['stations'][1:]:
+            lk = next(m for m in S['reads'] if m['nom'].endswith('_LINKCHK'))
+            self.assertEqual(lk['distant'], 30007)              # contrôle de liaison : valeur inutilisée, registre toujours présent
+
+    def test_cdb_et_xml(self):
+        p, plan = self.plan()
+        B, S = plan['stations'][0], plan['stations'][1]
+        I, T = self.plat(M.xml_radio(plan, S))
+        self.assertEqual(T['/IO/AIn'][8][:3], ['BATTV', '8192', '2048'])
+        self.assertIn(['30009', 'BATTV'], T['/IO/IOUsrCfg/IOUsrCfgTable'])
+        self.assertIn(['Batterie', '30009', '0', 'V', '16', '9', '14.5', '11.5', '0', '8192', '49152', '0', '20'], T['/HMI/Tags'])
+        I, T = self.plat(M.xml_radio(plan, B))
+        self.assertEqual(T['/ELPROMesh/Sensitivity'], [['30009', '1', '205']])
+        self.assertIn(['1', f"{S['nom']}_ReadBATTV", S['ip'], '0', str(plan['T']), '0', '20', '0', '15202', '30502', '30009', '1'],
+                      T['/ELPROMesh/ReadMapping'])
+        with tempfile.TemporaryDirectory() as d:
+            _plan, f = M.generer_tout(p, d)
+            cdb = Path(f[0]).read_text(encoding='utf-16')
+        self.assertIn('<Sensitivity d="C">205</Sensitivity>', cdb)
+        self.assertIn('<FirstRemoteReg d="C">30009</FirstRemoteReg>', cdb)
+        self.assertEqual(len(re.findall(r'<IO ID="Ain5">\s*<Name d="C">BATTV</Name>', cdb)), 2)
+
+    def test_validation(self):
+        p = charger('demo_site_B')
+        for v in ('AI1', True, 5, 0.5):
+            p['radios'][1]['batterie_ai'] = v
+            self.assertTrue(any('« Tension batterie » : AI1, AI2 ou borne BAT' in e for e in M.valider(p)), v)
+        for v in (3, 4):                                             # 0-5 V : refusées (décision du 02.12.2026)
+            p['radios'][1]['batterie_ai'] = v
+            self.assertTrue(any(f'batterie sur AI{v} impossible' in e for e in M.valider(p)), v)
+        p['radios'][1]['batterie_ai'] = None
+        self.assertEqual(M.valider(p), [])
+        p = charger('demo_site_B')
+        i = next(i for i, r in enumerate(p['radios']) if any(x['type'] == 'RADAR' and x['ai'] == 1 for x in r['peripheriques']))
+        p['radios'][i]['batterie_ai'] = 1
+        E = M.valider(p)
+        self.assertTrue(any('AI1 déjà utilisée par la batterie' in e for e in E), E)
+        p = charger('demo_site_B')
+        p['radios'][1]['peripheriques'].append({'type': 'ENTREE_ANA', 'nom': 'NIV', 'ai': 1, 'mode': 'courant'})
+        p['radios'][1]['batterie_ai'] = 1
+        self.assertTrue(any('AI1 déjà utilisée par la batterie' in e for e in M.valider(p)))
+        p['radios'][1]['peripheriques'][-1]['ai'] = 2                 # AI2 reste libre
+        self.assertEqual(M.valider(p), [])
+
+    def test_version_et_vues(self):
+        import views as V
+        p0 = charger('demo_site_B')
+        p, plan = self.plan((1,))
+        self.assertEqual(M.classer_modification(p0, p), 'mineure')       # aucun registre ne change de numéro
+        S = plan['stations'][1]
+        cab = [l for l in V.donnees_excel(plan)[2]['lignes'] if l[0] == S['nom'] and l[1] == 'AI1']
+        self.assertEqual(cab, [[S['nom'], 'AI1', 'BATTV', 'Batterie 0-20 V', 30502, '']])
+        ck = next(s for s in V.donnees_pdf(plan) if s['titre'].startswith('4.'))['blocs'][0]['items']
+        self.assertEqual([x for x in ck if 'batterie sur AI1' in x],
+                         [f"{S['nom']} : batterie sur AI1 → 30009 de la radio = 8192 + 2048 × tension mesurée au voltmètre "
+                          f"sur la batterie (± 0,1 V) ; 30502 de la base reprend la même valeur."])
+
+    def test_ai2(self):
+        p = charger('demo_site_B')
+        p['radios'][0]['batterie_ai'] = 2
+        p['radios'][2]['batterie_ai'] = 2
+        plan = M.calculer_plan(p)
+        B, S = plan['stations'][0], plan['stations'][2]
+        rd = {m['nom']: m for m in B['reads']}
+        self.assertEqual(rd[f"{S['nom']}_ReadBATTV"]['distant'], 30010)
+        self.assertIn((30010, 30501), next(m for m in B['scatters'] if m['nom'].endswith('-DFTL'))['paires'])
+        self.assertEqual(B['sensibilite'], [(30010, 1, 205)])
+        self.assertEqual((S['noms_io']['Ain6'], B['noms_io']['Ain6']), ('BATTV', 'BATTV'))
+        self.assertIn((30010, 'BATTV'), S['noms_registres'])
+        self.assertIn((30009, 'AI1 (0-20V)'), S['noms_registres'])               # AI1 garde son nom par défaut
+        self.assertEqual({r['adresse']: r['description'] for r in plan['registres']}[30503],
+                         'AI2 0-20 V : 8192 = 0 V, 49152 = 20 V')
+        _I, T = TestXmlRadio.plat(M.xml_radio(plan, S))
+        self.assertEqual(T['/IO/AIn'][9][:3], ['BATTV', '8192', '2048'])
+        self.assertEqual(T['/IO/AIn'][8][:3], ['AI1 (0-20V)', '8192', '2048'])
+        import views as V
+        self.assertIn([S['nom'], 'AI2', 'BATTV', 'Batterie 0-20 V', 30503, ''], V.donnees_excel(plan)[2]['lignes'])
+
+
 if __name__ == '__main__':
     unittest.main()

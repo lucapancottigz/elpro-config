@@ -4,7 +4,7 @@
 Les formulaires modifient directement le dict `self.projet`, et seulement les clés touchées par
 l'utilisateur : un fichier ouvert puis enregistré sans modification reste identique."""
 from PySide6.QtCore import Qt, Signal, QRegularExpression
-from PySide6.QtGui import QRegularExpressionValidator
+from PySide6.QtGui import QRegularExpressionValidator, QStandardItemModel, QStandardItem
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QGridLayout, QFormLayout, QLabel,
                                QLineEdit, QSpinBox, QPushButton, QTableWidget, QTableWidgetItem, QAbstractItemView,
                                QHeaderView, QComboBox, QCheckBox, QSplitter, QMessageBox, QScrollArea, QToolButton)
@@ -186,6 +186,10 @@ class PageConfig(QWidget):
         self.ck_mainv = QCheckBox('Actif'); self.ck_mainv.clicked.connect(self._changer_mainv)
         self.cb_mainv = QComboBox(); self.cb_mainv.activated.connect(self._changer_mainv)
         mainv = QHBoxLayout(); mainv.addWidget(self.ck_mainv); mainv.addWidget(self.cb_mainv); mainv.addStretch(1)
+        self.cb_batt = QComboBox(); self.cb_batt.activated.connect(self._changer_batt)
+        self.cb_batt.setToolTip('À utiliser quand la radio est alimentée par un convertisseur : la batterie est câblée sur '
+                                "l'entrée (AI+ → BAT+, AI- → BAT-) et lue en 0-20 V. La campbell convertit alors la valeur "
+                                'par (brut − 8192) / 2048.')
         self.ck_inv_e = QCheckBox(); self.ck_inv_e.clicked.connect(lambda v: self._maj_radio('inversion_entrees', v))
         self.ck_inv_s = QCheckBox(); self.ck_inv_s.clicked.connect(lambda v: self._maj_radio('inversion_sorties', v))
 
@@ -197,6 +201,7 @@ class PageConfig(QWidget):
         self.f_radio.addRow('Titre de page web', self.ed_titre)
         self.f_radio.addRow('Description', self.ed_desc)
         self.f_radio.addRow('Présence secteur (MAINV)', mainv)
+        self.f_radio.addRow('Tension batterie', self.cb_batt)
         self.f_radio.addRow('Inverser toutes les entrées', self.ck_inv_e)
         self.f_radio.addRow('Inverser toutes les sorties', self.ck_inv_s)
 
@@ -335,6 +340,7 @@ class PageConfig(QWidget):
             self.ed_titre.setText(r.get('titre_page', '') or '')
             self.ed_desc.setText(r.get('description', '') or '')
             self._remplir_mainv(r)
+            self._remplir_batt(r)
             self.ck_inv_e.setChecked(bool(r.get('inversion_entrees')))
             self.ck_inv_s.setChecked(bool(r.get('inversion_sorties')))
             self._remplir_periph(r)
@@ -366,6 +372,18 @@ class PageConfig(QWidget):
         choisir(self.cb_mainv, mv.get('di', 8))
         self.ck_mainv.setChecked(bool(mv.get('actif')))
         self.cb_mainv.setEnabled(bool(mv.get('actif')))
+
+    def _remplir_batt(self, r):
+        _di, _do, ai, _ao = occupations(r, sauf='BATTERIE')
+        m = QStandardItemModel(self.cb_batt)
+        for texte, v in (('Borne BAT de la radio (30007)', None), ('AI1 0-20 V (30009)', 1), ('AI2 0-20 V (30010)', 2)):
+            it = QStandardItem(texte + (f' ({ai[v]})' if v in ai else ''))
+            it.setData(v, Qt.UserRole)
+            it.setEnabled(v not in ai)
+            m.appendRow(it)
+        self.cb_batt.setModel(m)
+        ba = r.get('batterie_ai')
+        self.cb_batt.setCurrentIndex(self.cb_batt.findData(ba, Qt.UserRole) if ba else 0)
 
     def _remplir_periph(self, r):
         t = self.tab_periph
@@ -504,6 +522,18 @@ class PageConfig(QWidget):
         self.cb_mainv.setEnabled(actif)
         self._maj_radio('mainv', {'actif': True, 'di': self.cb_mainv.currentData() or 8} if actif else {'actif': False})
 
+    def _changer_batt(self, *_):
+        r = self.radio_courante()
+        if r is None or self._chargement:
+            return
+        v = self.cb_batt.currentData()
+        if v:
+            r['batterie_ai'] = v
+        else:
+            r.pop('batterie_ai', None)
+        self._maj_ligne()
+        self._signaler()
+
     # ---------------------------------------------------------------- liste des radios
     def _ajouter_radio(self):
         radios = self.projet['radios']
@@ -580,6 +610,7 @@ class PageConfig(QWidget):
         self._chargement = True
         self._remplir_periph(r)
         self._remplir_mainv(r)
+        self._remplir_batt(r)
         self._chargement = False
         if ligne is not None:
             self.tab_periph.selectRow(ligne)

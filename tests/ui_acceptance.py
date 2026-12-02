@@ -12,7 +12,7 @@ sys.path.insert(0, RACINE)
 sys.path.insert(0, os.path.join(RACINE, 'engine'))
 
 from PySide6.QtWidgets import QApplication, QMessageBox, QFileDialog, QDialog  # noqa: E402
-from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtCore import QSettings, Qt  # noqa: E402
 
 import elpro_engine as M  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
@@ -1002,6 +1002,41 @@ def main():
     F.generer()
     verifier(not p1.ck_reboot.isChecked() and F.statusBar().currentMessage() == 'Configuration générée — version V1.0 (aucune modification)',
              'rouvrir un fichier sans la clé : case décochée, aucune nouvelle version')
+
+    print('Tension batterie (moteur v2.6)')
+
+    def batt(valeur):
+        i = p1.cb_batt.findData(valeur, Qt.UserRole) if valeur else 0
+        p1.cb_batt.setCurrentIndex(i); p1.cb_batt.activated.emit(i)
+
+    for demo in ('demo_site_A.json', 'demo_site_B.json'):
+        F.ouvrir_fichier(os.path.join(ex, demo))
+        ok = True
+        for i, r in enumerate(p1.projet['radios']):
+            p1.tab_radios.selectRow(i)
+            ok = ok and p1.cb_batt.currentText() == 'Borne BAT de la radio (30007)' and 'batterie_ai' not in r
+        verifier(ok, f'{demo} : « Borne BAT de la radio (30007) », batterie_ai absent de chaque radio')
+    F.ouvrir_fichier(os.path.join(ex, 'demo_site_A.json'))
+    sm1 = next(i for i, r in enumerate(p1.projet['radios']) if r['nom'] == 'A-SM1')
+    p1.tab_radios.selectRow(sm1)
+    batt(1)
+    r = p1.radio_courante()
+    verifier(r.get('batterie_ai') == 1 and F.isWindowModified(), 'remote : « AI1 0-20 V (30009) » → batterie_ai = 1')
+    batt(None)
+    verifier('batterie_ai' not in r, 'retour sur « Borne BAT » : clé absente')
+    batt(2)
+    vus = []
+
+    def ana_seul(d):
+        dialogs.choisir(d.cb_type, 'ENTREE_ANA'); vus.append(d.champs['ai'].model().item(d.champs['ai'].findData(2)))
+        dialogs.choisir(d.champs['ai'], 1)
+    ajouter_periph(sm1, ana_seul)
+    verifier(not vus[0].isEnabled() and '(batterie)' in vus[0].text(), 'batterie sur AI2 : AI2 grisée « (batterie) » dans l\'ajout d\'une entrée analogique')
+    REPONSES['question'] = QMessageBox.Discard
+    F.ouvrir_fichier(os.path.join(ex, 'demo_site_B.json'))
+    p1.tab_radios.selectRow(next(i for i, r in enumerate(p1.projet['radios']) if r['nom'] == 'B-SM3'))
+    it = p1.cb_batt.model().item(p1.cb_batt.findData(1, Qt.UserRole))
+    verifier(not it.isEnabled() and it.text() == 'AI1 0-20 V (30009) (RADAR1)', 'B-SM3 : « AI1 0-20 V (30009) (RADAR1) » grisé')
 
     print('Mise à jour automatique')
     import updater as U

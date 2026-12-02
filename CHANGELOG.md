@@ -2,6 +2,11 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Numérotation [SemVer](https://semver.org/lang/fr/).
 
+## [1.9.0] — 2026-12-02
+
+### Ajouté
+- Tension batterie lue sur une entrée analogique (option par radio « Tension batterie ») : borne BAT de la radio (30007, comme avant), AI1 0-20 V (30009) ou AI2 0-20 V (30010). Pour une radio alimentée par un convertisseur, la batterie câblée sur AI1 ou AI2 est lue directement. La valeur brute est recopiée dans 305xx de la base : la campbell la convertit par (brut − 8192) / 2048 V. AI3/AI4 sont refusées (0-5 V). Les fichiers sans l'option ne changent pas. Moteur v2.6.
+
 ## [1.8.0] — 2026-11-17
 
 ### Ajouté

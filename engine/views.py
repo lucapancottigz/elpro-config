@@ -166,6 +166,8 @@ def _cablage(S, plan):
             do[o] = (c['label'], 'Commande', c['adresse'])
     for R in S['radars']:
         ai[R['ai']] = (R['label'], 'RADAR', R['adresse'])
+    if S.get('batt_ai'):
+        ai[S['batt_ai']] = ('BATTV', 'Batterie 0-20 V', int(f"305{S['xx']}"))
     for A in S.get('ana', []):
         gamme = '0-20 mA' if A['mode'] == 'courant' else ('0-20 V' if A['ai'] in (1, 2) else '0-5 V')
         ai[A['ai']] = (A['label'], 'Mesure ' + gamme, A['adresse'])
@@ -268,6 +270,10 @@ def donnees_pdf(plan):
             ck.append(f"{S['nom']} : écrire {c['rp1']} puis {c['rp2']} dans {c['adresse']} → AO{c['ao']} passe à 4 puis 20 mA.")
         if S['mainv']: ck.append(f"{S['nom']} : couper le secteur → 105{S['xx']} change.")
     B = st[0]
+    for S in st:
+        if S.get('batt_ai'):
+            ck.append(f"{S['nom']} : batterie sur AI{S['batt_ai']} → {M.registre_batterie(S)} de la radio = 8192 + 2048 × tension mesurée au voltmètre "
+                      f"sur la batterie (± 0,1 V) ; 305{S['xx']} de la base reprend la même valeur.")
     for d in B['detections']:
         if d['label']: ck.append(f"{B['nom']} : déclencher {d['label']} (DI{d['di']}) → {d['adresse']} change.")
     for c in B['commandes']: ck.append(f"{B['nom']} : écrire 1 puis 0 dans {c['adresse']} → {c['label']}.")

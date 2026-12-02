@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Copyright (c) 2026 Geoazimut SàRL (https://geoazimut.com). Tous droits réservés.
 """
-Moteur de génération ELPRO GeoAzimut (v2.5) — IMPLÉMENTATION DE RÉFÉRENCE.
+Moteur de génération ELPRO GeoAzimut (v2.6) — IMPLÉMENTATION DE RÉFÉRENCE.
 
 Entrée  : un projet (dict, format décrit dans 03_Modele_de_donnees.md).
 Sorties : - plan (dict)            -> utilisé par la page 2, le PDF et l'Excel
@@ -42,6 +42,15 @@ LINKCHK_PERIODE_S = 600
 LINKCHK_LOCAL = 31900        # destination de la lecture de contrôle sur la remote (valeur inutilisée)
 LINKCHK_DISTANT = 30007      # registre lu sur la base
 REBOOT_FAILSAFE_BASE = 18    # bloc 15900-15917 sur la base
+
+# ---- batterie mesurée sur une entrée analogique (v2.6), option par radio « batterie_ai » : 1 ou 2 (absent = borne BAT).
+# Radio alimentée par un convertisseur : 30007 (borne BAT de la radio, 8192 + V x 1024) donne la sortie du convertisseur.
+# La batterie est alors câblée sur AI1 ou AI2 (AIn+ -> BAT+, AIn- -> BAT-) et lue en 0-20 V sur 30009/30010
+# (Ain5/Ain6, 8192 + V x 2048). La valeur brute est recopiée telle quelle dans 305xx : campbell (brut - 8192) / 2048 V.
+# AI3/AI4 refusées : 0-5 V seulement (30011/30012), une batterie 12 V sort de la plage.
+BATT_INTERNE_REG = 30007
+BATT_AI_REG = {1: 30009, 2: 30010}
+SENSIB_BATTV_AI = 205        # base : 0,1 V à 2048 points/V (copie locale DFTL, sans trafic radio)
 
 OP = {'NO_OP': 0, 'LOAD': 1, 'STOR': 2, 'SET': 3, 'RES': 4, 'AND': 5, 'OR': 6, 'XOR': 7, 'ADD': 8,
       'SUB': 9, 'MUL': 10, 'DIV': 11, 'GT': 12, 'GE': 13, 'EQ': 14, 'NE': 15, 'LE': 16, 'LT': 17,
@@ -242,6 +251,9 @@ def _contenu(projet):
     for opt in ('ioplus_actif', 'redemarrage_auto'):
         if not c['systeme'].get(opt):
             c['systeme'].pop(opt, None)               # option absente = false : pas de différence pour les anciens projets
+    for r in c['radios']:
+        if isinstance(r, dict) and not r.get('batterie_ai'):
+            r.pop('batterie_ai', None)                 # v2.6 : idem pour l'option par radio (absent/null = borne BAT)
     return c
 
 
@@ -418,6 +430,14 @@ def valider(projet):
             E.append(f'{n} : puissance entre 10 et 40 dBm.')
         # E/S
         di_used, do_used, ai_used, ao_used, noms_p = {}, {}, {}, {}, set()
+        ba = r.get('batterie_ai')
+        if ba in (3, 4):
+            E.append(f'{n} : batterie sur AI{ba} impossible : AI3/AI4 mesurent 0-5 V, une batterie 12 V sort de la plage. '
+                     f'Câbler la batterie sur AI1 ou AI2 (0-20 V).')
+        elif ba is not None and (ba not in (1, 2) or isinstance(ba, bool)):
+            E.append(f'{n} : « Tension batterie » : AI1, AI2 ou borne BAT de la radio.')
+        elif ba:
+            ai_used[ba] = 'la batterie (tension batterie lue sur cette entrée)'
         mv = r.get('mainv', {})
         if mv.get('actif'):
             di = mv.get('di', 8)
@@ -629,6 +649,7 @@ def calculer_plan(projet):
             'description': r.get('description') or s.get('description', ''),
             'inv_entrees': bool(r.get('inversion_entrees')), 'inv_sorties': bool(r.get('inversion_sorties')),
             'mainv': r.get('mainv', {}) if r.get('mainv', {}).get('actif') else None,
+            'batt_ai': int(r.get('batterie_ai') or 0),      # v2.6 : 0 = borne BAT (30007), 1/2 = AI1/AI2 0-20 V
             'periph': r.get('peripheriques', []),
             'reads': [], 'scatters': [], 'writes': [], 'failsafe': [], 'sensibilite': None,
             'noms_registres': [], 'noms_io': {}, 'debounce': {},
@@ -761,7 +782,8 @@ def calculer_plan(projet):
     # ---- registres d'état par station
     for S in st:
         xx = S['xx']
-        reg(int(f'305{xx}'), nomu(S['nom'], 'BATTV'), 'Tension batterie', S['nom'], '8192 = 0 V, 49152 = 40 V')
+        reg(int(f'305{xx}'), nomu(S['nom'], 'BATTV'), 'Tension batterie', S['nom'],
+            f"AI{S['batt_ai']} 0-20 V : 8192 = 0 V, 49152 = 20 V" if S['batt_ai'] else '8192 = 0 V, 49152 = 40 V')
         reg(int(f'351{xx}'), nomu(S['nom'], 'RSSI'), 'RSSI', S['nom'], 'dBm (valeur négative)')
         if S['mainv']:
             reg(int(f'105{xx}'), nomu(S['nom'], 'MAINV'), 'Secteur présent', S['nom'], f"DI{S['mainv'].get('di', 8)}")
@@ -793,7 +815,7 @@ def calculer_plan(projet):
         xx = S['xx']
         if typ == 'READ':
             if what == 'BATTV':
-                m = dict(nom=f"{S['nom']}_ReadBATTV", local=int(f'305{xx}'), distant=30007, nb=1, fail=int(f'152{xx}'), inv=0)
+                m = dict(nom=f"{S['nom']}_ReadBATTV", local=int(f'305{xx}'), distant=registre_batterie(S), nb=1, fail=int(f'152{xx}'), inv=0)
             elif what == 'RSSI':
                 m = dict(nom=f"{S['nom']}_ReadRSSI", local=int(f'351{xx}'), distant=30401, nb=1, fail=int(f'153{xx}'), inv=0)
             elif what == 'MAINV':
@@ -835,7 +857,7 @@ def calculer_plan(projet):
     dftl = []
     if base['mainv']:
         dftl.append((10000 + base['mainv'].get('di', 8), 10501))
-    dftl += [(30007, 30501), (30401, 35101)]
+    dftl += [(registre_batterie(base), 30501), (30401, 35101)]
     # radar sur la base : copie locale de l'entrée analogique dans son registre 352nn (pas d'IO Plus, pas de radio)
     dftl += [(30000 + R['ai'], R['adresse']) for R in base['radars']]
     dftl += [(A['distant'], A['adresse']) for A in base['ana']]          # entrée analogique générique sur la base
@@ -844,7 +866,7 @@ def calculer_plan(projet):
     base['failsafe'] = [FAILSAFE_COMMANDES] + [(int(f'15{f}01'), FAILSAFE_COUNT) for f in range(1, 8)]
     if any(S['ana'] for S in rem):
         base['failsafe'].append((15801, FAILSAFE_COUNT))                # échecs de lecture analogique 158xx
-    base['sensibilite'] = [(30007, 1, SENSIB_BATTV_BASE)]
+    base['sensibilite'] = [(registre_batterie(base), 1, SENSIB_BATTV_AI if base['batt_ai'] else SENSIB_BATTV_BASE)]
     base['ack'] = ACK_FORT
     if base['mainv']:
         base['debounce'][f"Din{base['mainv'].get('di', 8)}"] = 0.5
@@ -923,6 +945,12 @@ def _ajouter_redemarrage_auto(base, rem):
     base['iop'] += lignes + [ligne('STOR', REBOOT_REG, 'REBOOT_REQ base')]
 
 
+def registre_batterie(S):
+    """Registre lu pour la tension batterie de la station S (v2.6) : 30009/30010 (AI1/AI2 0-20 V) avec l'option
+    « batterie_ai », sinon 30007 (tension de la borne BAT de la radio)."""
+    return BATT_AI_REG.get(S.get('batt_ai'), BATT_INTERNE_REG)
+
+
 def redemarrage_auto(projet_ou_plan):
     """Option générale du projet (v2.5) : redémarrage automatique des radios (Fail Safe Reboot). Défaut : désactivé."""
     return bool(projet_ou_plan.get('systeme', {}).get('redemarrage_auto', False))
@@ -982,6 +1010,7 @@ MAX_TAGS = 50                # tableau de bord ELPRO : 50 tags au maximum (table
 TAG_OK = ('OK/NOK', 2, 0, 1, 0, 16384, 49152, 0, 100)
 TAG_ONOFF = ('ON/OFF', 2, 0, 1, 0, 16384, 49152, 0, 100)
 TAG_VB = ('V', 16, 9, 14.5, 11.5, 8192, 49152, 0, 40)
+TAG_VB_AI = ('V', 16, 9, 14.5, 11.5, 8192, 49152, 0, 20)           # v2.6 : batterie sur AI1/AI2 (0-20 V)
 TAG_RSSI = ('dBm', 0, -150, -20, -95, 0, 150, 0, -150)
 TAG_MA = ('mA', 21, 3.5, None, 3.8, 16384, 49152, 4, 20)
 
@@ -1024,7 +1053,7 @@ def construire_noms_et_dashboard(S, st, registres):
     noms = [(30009, 'AI1 (0-20V)'), (30010, 'AI2 (0-20V)')]
     tags, groupes = [], []
     if S['role'] == 'base':
-        noms += [(30007, 'BATTV'), (30401, 'RSSI')]
+        noms += [(registre_batterie(S), 'BATTV'), (30401, 'RSSI')]
         if S['mainv']: noms.append((10000 + S['mainv'].get('di', 8), 'MAINV'))
         for d in S['detections']:
             noms.append((10000 + d['di'], d['label'] or f"DI{d['di']}"))
@@ -1052,7 +1081,7 @@ def construire_noms_et_dashboard(S, st, registres):
         if g: tags += g; groupes.append(('Signalisations', len(g)))
         g = [tag(f"MAINV {X['nom']}", int(f"105{X['xx']}"), TAG_OK) for X in st if X['mainv']]
         if g: tags += g; groupes.append(('Status - MAINV', len(g)))
-        g = [tag(f"VBATT {X['nom']}", int(f"305{X['xx']}"), TAG_VB) for X in st]
+        g = [tag(f"VBATT {X['nom']}", int(f"305{X['xx']}"), TAG_VB_AI if X['batt_ai'] else TAG_VB) for X in st]
         tags += g; groupes.append(('Status - BATTV', len(g)))
         g = [tag(f"RSSI {X['nom']}", int(f"351{X['xx']}"), TAG_RSSI) for X in st[1:]]
         if g: tags += g; groupes.append(('Status - RSSI', len(g)))
@@ -1102,7 +1131,8 @@ def construire_noms_et_dashboard(S, st, registres):
         if g: tags += g; groupes.append(('Consignes AO', len(g)))
         g = []
         if S['mainv']: g.append(tag('Alim.', 10000 + S['mainv'].get('di', 8), TAG_OK))
-        g += [tag('Batterie', 30007, TAG_VB), tag('RSSI', 30401, TAG_RSSI)]
+        if S['batt_ai']: noms.append((registre_batterie(S), 'BATTV'))
+        g += [tag('Batterie', registre_batterie(S), TAG_VB_AI if S['batt_ai'] else TAG_VB), tag('RSSI', 30401, TAG_RSSI)]
         tags += g; groupes.append(('Statut', len(g)))
     # noms des E/S physiques (page IO de CConfig)
     if S['mainv']: S['noms_io'][f"Din{S['mainv'].get('di', 8)}"] = 'MAINV'
@@ -1112,8 +1142,9 @@ def construire_noms_et_dashboard(S, st, registres):
         for do in c['do']: S['noms_io'][f"Dot{do}"] = c['label'][:20]
     for R in S['radars']: S['noms_io'][f"Ain{R['ai']}"] = R['label'][:20]
     for X in S['ana'] + S['consignes']: S['noms_io'][X['io']] = X['label'][:20]
+    if S['batt_ai']: S['noms_io'][f"Ain{S['batt_ai'] + 4}"] = 'BATTV'    # v2.6 : AI1/AI2 en tension = Ain5/Ain6
     # v2.3 : les noms par défaut de 30009/30010 cèdent la place à une entrée analogique en tension (AI1/AI2 depuis v2.4)
-    surcharge = {X['distant'] for X in S['ana']}
+    surcharge = {X['distant'] for X in S['ana']} | ({registre_batterie(S)} if S['batt_ai'] else set())
     noms = [x for x in noms[:2] if x[0] not in surcharge] + noms[2:]
     vus, propre = set(), []
     for a, n in noms:

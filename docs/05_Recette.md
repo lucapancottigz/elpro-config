@@ -111,6 +111,26 @@ Cocher chaque ligne. Tout « non » bloque la livraison.
 - [ ] Ouvrir un fichier de la 1.6.0 avec une entrée « AI4 tension » : message de conversion ; l'entrée est en AI2, sans étalonnage ; Générer : version mineure ; registres identiques.
 - [ ] Projets existants sans entrée en tension : « aucune modification ».
 
+## Tension batterie lue sur AI1/AI2 (1.9.0, moteur v2.6)
+
+Contrôlé par `tests\ui_acceptance.py` :
+- [ ] Projet de démonstration ouvert : « Tension batterie » = « Borne BAT de la radio (30007) », clé `batterie_ai` absente de chaque radio.
+- [ ] Remote : choisir « AI1 0-20 V (30009) » → `batterie_ai` = 1 ; revenir sur « Borne BAT » → clé absente.
+- [ ] `demo_site_B`, B-SM3 (radar sur AI1) : « AI1 0-20 V (30009) (RADAR1) » grisé.
+- [ ] Batterie sur AI2 d'une remote, puis ajout d'une entrée analogique : « AI2 (batterie) » grisée.
+
+Recette manuelle :
+
+| Action | Attendu |
+|---|---|
+| Ouvrir `demo_site_B`, B-SM1 : Tension batterie = AI1 0-20 V, Générer | version mineure ; page 2, liste des registres : 30502 = `AI1 0-20 V : 8192 = 0 V, 49152 = 20 V` |
+| XML de B-SM1 | E/S Ain5 nommée `BATTV` ; tag « Batterie » sur 30009, 0-20 V |
+| XML de la base | mapping `B-SM1_ReadBATTV` : 30009 → 30502 |
+| Base : Tension batterie = AI2, Générer | DFTL (30010 → 30501), Sensitivity 30010 / 1 / 205 |
+| B-SM3 (radar sur AI1) : choisir AI1 | impossible (grisé) |
+| Fichier `.elpro.json` modifié à la main avec `"batterie_ai": 3` | message « batterie sur AI3 impossible … » |
+| Ouvrir un fichier 1.8.0 sans l'option, Générer sans rien changer | aucune nouvelle version, fichiers identiques |
+
 ## Redémarrage automatique des radios (1.8.0, moteur v2.5)
 
 Contrôlé par `tests\ui_acceptance.py` :
